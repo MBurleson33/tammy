@@ -85,17 +85,17 @@ create table content_blocks (
 );
 alter table content_blocks enable row level security;
 create policy "public read content_blocks" on content_blocks for select using (true);
-create policy "admin write content_blocks" on content_blocks for all using (true) with check (true);
+-- Admin edits go through /api/admin-db (service key), so the public key gets read-only access.
 
 -- ── Row Level Security — copied from Tammy's live project, see warning above ──
 
 alter table testimonials enable row level security;
 create policy "Public can read testimonials" on testimonials for select using (true);
-create policy "Admin full access testimonials" on testimonials for all using (true) with check (true);
+-- (no public write policy — admin edits go through /api/admin-db)
 
 alter table products enable row level security;
 create policy "Public can read products" on products for select using (true);
-create policy "Admin full access products" on products for all using (true) with check (true);
+-- (no public write policy — admin edits go through /api/admin-db)
 
 alter table orders enable row level security;
 create policy "Public can insert orders" on orders for insert with check (true);
@@ -115,4 +115,4 @@ create policy "public insert messages" on messages for insert with check (true);
 create policy "admin read messages" on messages for select using (false);
 
 alter table settings enable row level security;
-create policy "service role access" on settings for all using (true) with check (true);
+-- No policies on settings: only the service key (server side) can read or change it.

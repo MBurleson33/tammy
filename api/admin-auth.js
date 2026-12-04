@@ -1,68 +1,24 @@
-// api/admin-auth.js
-module.exports = async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+// api/admin-auth.js — checks the admin password (and optionally changes it).
+import { configured, checkPassword, setPassword } from './_admin.js';
 
-  if (req.method === 'OPTIONS') return res.status(200).end();
+export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+  if (!configured()) return res.status(500).json({ ok: false, error: 'Server misconfigured: SUPABASE_SERVICE_KEY is not set' });
 
   const { password, newPassword } = req.body || {};
   if (!password) return res.status(400).json({ ok: false, error: 'Password required' });
 
-  const SUPABASE_URL         = 'https://nzqdmsbxwghkqowajmvs.supabase.co';
-  const SUPABASE_SERVICE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im56cWRtc2J4d2doa3Fvd2FqbXZzIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc4MDc2OTQyNCwiZXhwIjoyMDk2MzQ1NDI0fQ.Bc1DYkVSB9MsT_Qmh_U5c9dFcrKyV-hn2CN4unF4jFs';
-  const FALLBACK_PASSWORD    = process.env.ADMIN_PASSWORD || 'tmm2026';
-
   try {
-    const resp = await fetch(`${SUPABASE_URL}/rest/v1/settings?key=eq.admin_password&select=value`, {
-      headers: {
-        'apikey': SUPABASE_SERVICE_KEY,
-        'Authorization': `Bearer ${SUPABASE_SERVICE_KEY}`
-      }
-    });
-
-    const data = await resp.json();
-
-    if (resp.ok && data.length > 0) {
-      const storedPassword = data[0].value;
-
-      if (password !== storedPassword) {
-        return res.status(401).json({ ok: false, error: 'Incorrect password' });
-      }
-
-      if (newPassword) {
-        const updateResp = await fetch(`${SUPABASE_URL}/rest/v1/settings?key=eq.admin_password`, {
-          method: 'PATCH',
-          headers: {
-            'apikey': SUPABASE_SERVICE_KEY,
-            'Authorization': `Bearer ${SUPABASE_SERVICE_KEY}`,
-            'Content-Type': 'application/json',
-            'Prefer': 'return=minimal'
-          },
-          body: JSON.stringify({ value: newPassword })
-        });
-
-        if (!updateResp.ok) {
-          return res.status(500).json({ ok: false, error: 'Failed to update password' });
-        }
-        return res.status(200).json({ ok: true, updated: true });
-      }
-
-      return res.status(200).json({ ok: true });
+    if (!(await checkPassword(password))) {
+      return res.status(401).json({ ok: false, error: 'Incorrect password' });
     }
-
-    // Fallback if Supabase returns empty
-    if (password === FALLBACK_PASSWORD) {
-      return res.status(200).json({ ok: true });
+    if (newPassword) {
+      if (String(newPassword).length < 8) return res.status(400).json({ ok: false, error: 'Password must be at least 8 characters' });
+      if (!(await setPassword(newPassword))) return res.status(500).json({ ok: false, error: 'Failed to update password' });
+      return res.status(200).json({ ok: true, updated: true });
     }
-    return res.status(401).json({ ok: false, error: 'Incorrect password' });
-
+    return res.status(200).json({ ok: true });
   } catch (err) {
-    // Fallback on error
-    if (password === FALLBACK_PASSWORD) {
-      return res.status(200).json({ ok: true });
-    }
-    return res.status(401).json({ ok: false, error: 'Incorrect password' });
+    return res.status(500).json({ ok: false, error: 'Could not verify password' });
   }
-};
+}

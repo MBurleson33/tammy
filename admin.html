@@ -553,6 +553,33 @@
   }
   function db(t) { return API + '/' + t; }
 
+  // All admin reads/edits go through /api/admin-db, which checks the admin password on the
+  // server and uses the service key there. The public key in this page can no longer edit anything.
+  function adminFetch(url, opts) {
+    opts = opts || {};
+    var hdrs = opts.headers || {};
+    var payload = { path: url.slice(API.length + 1), method: opts.method || 'GET', prefer: hdrs.Prefer || hdrs.prefer };
+    if (opts.body !== undefined) payload.body = JSON.parse(opts.body);
+    return fetch('/api/admin-db', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-admin-password': sessionStorage.getItem('tmmAdminPw') || '' },
+      body: JSON.stringify(payload)
+    });
+  }
+
+  // Asks the server for a one-time signed upload URL, then uploads the image straight to storage.
+  function adminUpload(filename, file) {
+    return fetch('/api/admin-db', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-admin-password': sessionStorage.getItem('tmmAdminPw') || '' },
+      body: JSON.stringify({ upload: filename })
+    })
+    .then(function(r) { if (!r.ok) throw new Error('upload not allowed'); return r.json(); })
+    .then(function(d) {
+      return fetch(d.url, { method: 'PUT', headers: { 'Content-Type': file.type, 'x-upsert': 'true' }, body: file });
+    });
+  }
+
   // ── AUTH ──
   var sessionTimeout = null;
   var autoLogout = true;
@@ -660,6 +687,7 @@
     .then(function(r) { return r.json(); })
     .then(function(d) {
       if (!d.ok) { toast('Current password is incorrect', 'error'); return; }
+      sessionStorage.setItem('tmmAdminPw', nw);
       toast('✓ Password updated successfully!', 'success');
       document.getElementById('currentPw').value = '';
       document.getElementById('newPw').value = '';
@@ -703,7 +731,7 @@
 
   function loadTestimonials() {
     document.getElementById('testimonialsList').innerHTML = '<div class="loading-state"><div class="spinner"></div> Loading…</div>';
-    fetch(db('testimonials') + '?order=sort_order.asc', { headers: headers() })
+    adminFetch(db('testimonials') + '?order=sort_order.asc', { headers: headers() })
       .then(function(r) { return r.json(); })
       .then(function(d) { testimonials = d; renderTestimonials(); })
       .catch(function() { toast('Could not load testimonials', 'error'); });
@@ -729,7 +757,7 @@
   }
 
   function toggleTestimonial(id, active) {
-    fetch(db('testimonials') + '?id=eq.' + id, { method: 'PATCH', headers: headers(), body: JSON.stringify({ active: active }) })
+    adminFetch(db('testimonials') + '?id=eq.' + id, { method: 'PATCH', headers: headers(), body: JSON.stringify({ active: active }) })
       .then(function() {
         var t = testimonials.find(function(x) { return x.id === id; });
         if (t) t.active = active;
@@ -771,7 +799,7 @@
     var result = document.getElementById('er-' + id).value.trim();
     var photo  = document.getElementById('ep-' + id).value.trim();
     if (!name) { toast('Name is required', 'error'); return; }
-    fetch(db('testimonials') + '?id=eq.' + id, { method: 'PATCH', headers: headers(), body: JSON.stringify({ quote: quote, name: name, result: result, photo_url: photo }) })
+    adminFetch(db('testimonials') + '?id=eq.' + id, { method: 'PATCH', headers: headers(), body: JSON.stringify({ quote: quote, name: name, result: result, photo_url: photo }) })
       .then(function() {
         var t = testimonials.find(function(x) { return x.id === id; });
         if (t) { t.quote = quote; t.name = name; t.result = result; t.photo_url = photo; }
@@ -787,11 +815,7 @@
     prog.style.display = 'flex';
     var ext = file.name.split('.').pop();
     var filename = 'testimonial-' + id + '-' + Date.now() + '.' + ext;
-    fetch(SUPABASE_URL + '/storage/v1/object/product-images/' + filename, {
-      method: 'POST',
-      headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY, 'Content-Type': file.type, 'x-upsert': 'true' },
-      body: file
-    })
+    adminUpload(filename, file)
     .then(function(r) { if (!r.ok) throw new Error(); return r.json(); })
     .then(function() {
       var url = SUPABASE_URL + '/storage/v1/object/public/product-images/' + filename;
@@ -808,7 +832,7 @@
     deleteTargetId = id;
     openModal('deleteModal');
     document.getElementById('confirmDeleteBtn').onclick = function() {
-      fetch(db('testimonials') + '?id=eq.' + id, { method: 'DELETE', headers: headers() })
+      adminFetch(db('testimonials') + '?id=eq.' + id, { method: 'DELETE', headers: headers() })
         .then(function() {
           testimonials = testimonials.filter(function(x) { return x.id !== id; });
           renderTestimonials();
@@ -835,11 +859,7 @@
     prog.style.display = 'flex';
     var ext = file.name.split('.').pop();
     var filename = 'testimonial-new-' + Date.now() + '.' + ext;
-    fetch(SUPABASE_URL + '/storage/v1/object/product-images/' + filename, {
-      method: 'POST',
-      headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY, 'Content-Type': file.type, 'x-upsert': 'true' },
-      body: file
-    })
+    adminUpload(filename, file)
     .then(function(r) { if (!r.ok) throw new Error(); return r.json(); })
     .then(function() {
       var url = SUPABASE_URL + '/storage/v1/object/public/product-images/' + filename;
@@ -857,7 +877,7 @@
     var name  = document.getElementById('newName').value.trim();
     if (!name) { toast('Please fill in the name', 'error'); return; }
     var maxOrder = testimonials.reduce(function(m, t) { return Math.max(m, t.sort_order); }, 0);
-    fetch(db('testimonials'), { method: 'POST', headers: headers(), body: JSON.stringify({ quote: quote, name: name, result: document.getElementById('newResult').value.trim(), photo_url: document.getElementById('newPhoto').value.trim(), sort_order: maxOrder + 1, active: true }) })
+    adminFetch(db('testimonials'), { method: 'POST', headers: headers(), body: JSON.stringify({ quote: quote, name: name, result: document.getElementById('newResult').value.trim(), photo_url: document.getElementById('newPhoto').value.trim(), sort_order: maxOrder + 1, active: true }) })
       .then(function(r) { return r.json(); })
       .then(function(d) {
         testimonials.push(Array.isArray(d) ? d[0] : d);
@@ -882,7 +902,7 @@
     testimonials.forEach(function(t, i) { t.sort_order = i + 1; });
     renderTestimonials();
     Promise.all(testimonials.map(function(t) {
-      return fetch(db('testimonials') + '?id=eq.' + t.id, { method: 'PATCH', headers: headers(), body: JSON.stringify({ sort_order: t.sort_order }) });
+      return adminFetch(db('testimonials') + '?id=eq.' + t.id, { method: 'PATCH', headers: headers(), body: JSON.stringify({ sort_order: t.sort_order }) });
     })).then(function() { toast('✓ Order saved', 'success'); });
   }
 
@@ -891,7 +911,7 @@
   // ──────────────────────────────────────
   function loadProducts() {
     document.getElementById('productsList').innerHTML = '<div class="loading-state"><div class="spinner"></div> Loading…</div>';
-    fetch(db('products') + '?order=sort_order.asc', { headers: headers() })
+    adminFetch(db('products') + '?order=sort_order.asc', { headers: headers() })
       .then(function(r) { return r.json(); })
       .then(renderProducts)
       .catch(function() { toast('Could not load products', 'error'); });
@@ -981,11 +1001,7 @@
     prog.style.display = 'flex';
     var ext = file.name.split('.').pop();
     var filename = 'new-product-' + type + '-' + Date.now() + '.' + ext;
-    fetch(SUPABASE_URL + '/storage/v1/object/product-images/' + filename, {
-      method: 'POST',
-      headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY, 'Content-Type': file.type, 'x-upsert': 'true' },
-      body: file
-    })
+    adminUpload(filename, file)
     .then(function(r) { if (!r.ok) throw new Error('Upload failed'); return r.json(); })
     .then(function() {
       var publicUrl = SUPABASE_URL + '/storage/v1/object/public/product-images/' + filename;
@@ -1006,7 +1022,7 @@
     var btn = document.getElementById('npSaveBtn');
     btn.textContent = 'Saving…'; btn.disabled = true;
 
-    fetch(db('products') + '?select=sort_order&order=sort_order.desc&limit=1', { headers: headers() })
+    adminFetch(db('products') + '?select=sort_order&order=sort_order.desc&limit=1', { headers: headers() })
       .then(function(r) { return r.json(); })
       .then(function(data) {
         var maxOrder = data.length ? (data[0].sort_order || 0) : 0;
@@ -1020,7 +1036,7 @@
           active:             document.getElementById('npActive').checked,
           sort_order:         maxOrder + 1
         };
-        return fetch(db('products'), { method: 'POST', headers: headers(), body: JSON.stringify(newProduct) });
+        return adminFetch(db('products'), { method: 'POST', headers: headers(), body: JSON.stringify(newProduct) });
       })
       .then(function(r) {
         if (r.ok) {
@@ -1047,7 +1063,7 @@
   }
 
   function toggleProduct(id, active) {
-    fetch(db('products') + '?id=eq.' + id, { method: 'PATCH', headers: headers(), body: JSON.stringify({ active: active }) })
+    adminFetch(db('products') + '?id=eq.' + id, { method: 'PATCH', headers: headers(), body: JSON.stringify({ active: active }) })
       .then(function() { toast(active ? '✓ Product now showing on site' : 'Product hidden from site', 'success'); });
   }
 
@@ -1062,11 +1078,7 @@
     var ext = file.name.split('.').pop();
     var filename = 'product-' + productId + '-' + type + '-' + Date.now() + '.' + ext;
 
-    fetch(SUPABASE_URL + '/storage/v1/object/product-images/' + filename, {
-      method: 'POST',
-      headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY, 'Content-Type': file.type, 'x-upsert': 'true' },
-      body: file
-    })
+    adminUpload(filename, file)
     .then(function(r) { if (!r.ok) throw new Error('Upload failed'); return r.json(); })
     .then(function() {
       var publicUrl = SUPABASE_URL + '/storage/v1/object/public/product-images/' + filename;
@@ -1114,7 +1126,7 @@
       image_path:         document.getElementById('pimg-'   + id).value.trim(),
       feature_image_path: featureEl ? featureEl.value.trim() : null
     };
-    fetch(db('products') + '?id=eq.' + id, { method: 'PATCH', headers: headers(), body: JSON.stringify(data) })
+    adminFetch(db('products') + '?id=eq.' + id, { method: 'PATCH', headers: headers(), body: JSON.stringify(data) })
       .then(function(r) {
         if (r.ok) {
           var ind = document.getElementById('psaved-' + id);
@@ -1172,7 +1184,7 @@
 
   function loadContent() {
     document.getElementById('contentList').innerHTML = '<div class="loading-state"><div class="spinner"></div> Loading…</div>';
-    fetch(db('content_blocks') + '?order=key.asc', { headers: headers() })
+    adminFetch(db('content_blocks') + '?order=key.asc', { headers: headers() })
       .then(function(r) { return r.json(); })
       .then(renderContent)
       .catch(function() { toast('Could not load content', 'error'); });
@@ -1234,7 +1246,7 @@
     var el = document.getElementById('cb-' + id);
     var value = el.tagName === 'TEXTAREA' ? el.value : el.value;
     var now = new Date().toISOString();
-    fetch(db('content_blocks') + '?id=eq.' + id, {
+    adminFetch(db('content_blocks') + '?id=eq.' + id, {
       method: 'PATCH',
       headers: Object.assign(headers(), { 'Prefer': 'return=minimal' }),
       body: JSON.stringify({ value: value, updated_at: now })

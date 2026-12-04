@@ -14,36 +14,20 @@
 // a client-side sessionStorage flag alone.
 // ─────────────────────────────────────────────────────
 
-export default async function handler(req, res) {
-  const SUPABASE_URL = process.env.SUPABASE_URL;
-  const SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY;
+import { SUPABASE_URL as SB_URL, configured, checkPassword, keyHeaders } from './_admin.js';
 
-  if (!SUPABASE_URL || !SERVICE_KEY) {
+export default async function handler(req, res) {
+  const SUPABASE_URL = SB_URL;
+
+  if (!configured()) {
     return res.status(500).json({ error: 'Server misconfigured — missing Supabase env vars' });
   }
 
-  const providedPassword = req.headers['x-admin-password'];
-  if (!providedPassword) {
-    return res.status(401).json({ error: 'Missing admin password' });
-  }
+  const sbHeaders = { ...keyHeaders(), 'Content-Type': 'application/json' };
 
-  const sbHeaders = {
-    apikey: SERVICE_KEY,
-    Authorization: `Bearer ${SERVICE_KEY}`,
-    'Content-Type': 'application/json',
-  };
-
-  // Verify the password against the settings table on every request.
-  // Using the service key here means this check works regardless of
-  // RLS on the settings table.
+  // Verify the admin password (hashed in the settings table) on every request.
   try {
-    const settingsRes = await fetch(
-      `${SUPABASE_URL}/rest/v1/settings?key=eq.admin_password&select=value`,
-      { headers: sbHeaders }
-    );
-    const settingsData = await settingsRes.json();
-    const storedPassword = settingsData && settingsData[0] && settingsData[0].value;
-    if (!storedPassword || providedPassword !== storedPassword) {
+    if (!(await checkPassword(req.headers['x-admin-password']))) {
       return res.status(401).json({ error: 'Invalid admin password' });
     }
   } catch (err) {
@@ -61,7 +45,7 @@ export default async function handler(req, res) {
 
     if (req.method === 'PATCH') {
       const { id, ...updates } = req.body || {};
-      if (!id) return res.status(400).json({ error: 'Missing order id' });
+      if (!id || !/^[\w-]+$/.test(String(id))) return res.status(400).json({ error: 'Missing order id' });
       const r = await fetch(`${ordersUrl}?id=eq.${id}`, {
         method: 'PATCH',
         headers: { ...sbHeaders, Prefer: 'return=minimal' },
@@ -73,7 +57,7 @@ export default async function handler(req, res) {
 
     if (req.method === 'DELETE') {
       const { id } = req.body || {};
-      if (!id) return res.status(400).json({ error: 'Missing order id' });
+      if (!id || !/^[\w-]+$/.test(String(id))) return res.status(400).json({ error: 'Missing order id' });
       const r = await fetch(`${ordersUrl}?id=eq.${id}`, {
         method: 'DELETE',
         headers: sbHeaders,
